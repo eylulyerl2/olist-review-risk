@@ -173,3 +173,25 @@
   logistics and basket features only.
 - Note on timing: kNN "training" only stores the data; its cost is paid at
   prediction time.
+  
+## Writing predictions back to the database (src/predict.py)
+
+- The selected model (Random Forest, run_id 4, threshold 0.44) is loaded from
+  `models/review_risk_model.joblib` and scores all 96,470 delivered orders
+  read from `ml.order_features`.
+- Results are written to `ml.predictions` (order_id, run_id, risk_score,
+  predicted_negative, predicted_at) inside one transaction that first deletes
+  the previous predictions of the same run, so the script is idempotent.
+- The script then reads the results back from the database to verify the
+  round trip: 96,470 scored orders, 15,105 (15.7%) flagged as high risk,
+  average risk score 0.281.
+- The average score is higher than the true negative rate (~13%) because the
+  model was trained with balanced class weights; scores should be interpreted
+  as a risk ranking rather than calibrated probabilities.
+- Predictions for training orders are in-sample and optimistic; model quality
+  is always reported with the held-out test metrics. The main operational use
+  is the 646 delivered orders without a review yet.
+- The 10 highest-risk unreviewed orders were all delivered late (5.8 to 36.8
+  days) and 9 of them went to Rio de Janeiro (RJ), consistent with the
+  importance of delivery delay.
+- This completes the two-way data flow: database -> model -> database.
