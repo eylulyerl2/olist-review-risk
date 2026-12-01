@@ -195,3 +195,33 @@
   days) and 9 of them went to Rio de Janeiro (RJ), consistent with the
   importance of delivery delay.
 - This completes the two-way data flow: database -> model -> database.
+
+## API and dashboard (src/api.py, static/index.html)
+
+- Architecture: Browser (HTML + JavaScript, Chart.js) -> HTTP/JSON -> FastAPI
+  (Uvicorn ASGI server) -> SQL -> PostgreSQL. The ML model writes to the same
+  database, so the dashboard always shows the latest stored results. Single
+  machine deployment: PostgreSQL in Docker, API and model scripts on the host.
+- Started with: `python -m uvicorn api:app --app-dir src --reload`;
+  dashboard at http://127.0.0.1:8000, interactive API docs (OpenAPI/Swagger,
+  generated automatically by FastAPI) at http://127.0.0.1:8000/docs.
+- Endpoints (all read live from PostgreSQL):
+  `/api/health` (database connectivity), `/api/summary` (selected model test
+  metrics + prediction counts), `/api/models` (comparison of the latest
+  training session), `/api/delay-impact` (negative review rate per delay
+  bucket), `/api/high-risk?limit=&unreviewed_only=` (highest-risk orders).
+- Queries use bound parameters (no string concatenation) and the
+  `idx_predictions_run_risk (run_id, risk_score DESC)` index for the
+  "highest risk first" listing.
+- Dashboard shows: KPI cards, negative review rate by delivery delay (bar
+  chart), confusion matrix, model comparison table and a filterable list of the
+  highest-risk orders.
+- Of the 646 delivered orders without a review, 221 are flagged as high risk:
+  this is the actionable list for customer service.
+- Delay insight (delivered + reviewed orders): early deliveries have ~9-10%
+  negative reviews, up to 3 days late ~19%, 3-7 days late ~61%, more than
+  7 days late ~78-79%. Customers tolerate small delays, but the negative
+  rate jumps sharply after about 3 days. Business recommendation: proactively
+  contact customers whose orders are expected to be more than 3 days late.
+- The 20 highest-risk unreviewed orders were all delivered late (+5.8 to +36.8
+  days), most of them to the state of Rio de Janeiro (RJ).
