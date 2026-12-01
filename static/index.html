@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Olist Review Risk Dashboard</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #f6f7fb; --card: #ffffff; --text: #1f2430; --muted: #6b7280;
+      --border: #e5e7eb; --accent: #4f46e5; --danger: #dc2626; --warn: #d97706; --ok: #059669;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+           background: var(--bg); color: var(--text); }
+    header { background: var(--card); border-bottom: 1px solid var(--border); padding: 20px 32px; }
+    header h1 { margin: 0; font-size: 22px; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+    main { max-width: 1200px; margin: 0 auto; padding: 24px 32px 48px; }
+    .grid { display: grid; gap: 16px; }
+    .kpis { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    .two-col { grid-template-columns: 2fr 1fr; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; }
+    section { margin-top: 24px; }
+    h2 { font-size: 16px; margin: 0 0 12px; }
+    .kpi-label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .kpi-value { font-size: 26px; font-weight: 650; margin-top: 6px; text-transform: capitalize; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .chart-box { position: relative; height: 300px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    tr.selected td { background: #eef2ff; font-weight: 600; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge.high { background: #fee2e2; color: var(--danger); }
+    .badge.medium { background: #fef3c7; color: var(--warn); }
+    .badge.low { background: #e5e7eb; color: var(--muted); }
+    .controls { display: flex; gap: 20px; align-items: center; margin-bottom: 12px; font-size: 14px; flex-wrap: wrap; }
+    .cm { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; font-size: 13px; }
+    .cm div { padding: 10px; border-radius: 8px; text-align: center; }
+    .cm .head { color: var(--muted); font-size: 12px; display: flex; align-items: center; justify-content: center; }
+    .cm .good { background: #d1fae5; }
+    .cm .bad { background: #fee2e2; }
+    .cm .value { font-size: 20px; font-weight: 650; display: block; }
+    .error { color: var(--danger); margin-bottom: 12px; }
+    @media (max-width: 860px) {
+      .two-col { grid-template-columns: 1fr; }
+      main { padding: 16px; }
+      header { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Olist Review Risk Dashboard</h1>
+    <p>Negative-review risk predicted by the selected model. All data is read live from PostgreSQL through the API.</p>
+  </header>
+
+  <main>
+    <div id="error" class="error"></div>
+    <div id="kpis" class="grid kpis"></div>
+
+    <section class="grid two-col">
+      <div class="card">
+        <h2>Negative review rate by delivery delay</h2>
+        <div class="chart-box"><canvas id="delayChart"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Confusion matrix (test set)</h2>
+        <div id="cm" class="cm"></div>
+        <p id="cmNote" class="kpi-sub"></p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Model comparison (test set)</h2>
+      <div class="table-wrap"><table id="modelsTable"></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Highest-risk orders</h2>
+      <div class="controls">
+        <label><input type="checkbox" id="unreviewedOnly" checked> Only orders without a review</label>
+        <label>Show
+          <select id="limit">
+            <option>10</option>
+            <option selected>20</option>
+            <option>50</option>
+            <option>100</option>
+          </select>
+          orders
+        </label>
+      </div>
+      <div class="table-wrap"><table id="riskTable"></table></div>
+    </section>
+  </main>
+
+  <script>
+    var threshold = 0.5;
+
+    function pct(value) { return (value * 100).toFixed(1) + "%"; }
+    function num(value) { return Number(value).toLocaleString("en-US"); }
+    function pretty(name) { return name.split("_").join(" "); }
+
+    function getJson(url) {
+      return fetch(url).then(function (response) {
+        if (!response.ok) { throw new Error(url + " returned " + response.status); }
+        return response.json();
+      });
+    }
+
+    function make(tag, className, text) {
+      var node = document.createElement(tag);
+      if (className) { node.className = className; }
+      if (text !== undefined) { node.textContent = text; }
+      return node;
+    }
+
+    function addKpi(label, value, sub) {
+      var card = make("div", "card");
+      card.appendChild(make("div", "kpi-label", label));
+      card.appendChild(make("div", "kpi-value", value));
+      card.appendChild(make("div", "kpi-sub", sub));
+      document.getElementById("kpis").appendChild(card);
+    }
+
+    function renderTable(tableId, columns, rows, rowClass) {
+      var table = document.getElementById(tableId);
+      table.innerHTML = "";
+      var thead = make("thead");
+      var headRow = make("tr");
+      columns.forEach(function (col) {
+        headRow.appendChild(make("th", col.numeric ? "num" : "", col.label));
+      });
+      thead.appendChild(headRow);
+
+      var tbody = make("tbody");
+      rows.forEach(function (row) {
+        var tr = make("tr", rowClass ? rowClass(row) : "");
+        columns.forEach(function (col) {
+          var td = make("td", col.numeric ? "num" : "");
+          var content = col.render ? col.render(row) : row[col.key];
+          if (content instanceof Node) {
+            td.appendChild(content);
+          } else {
+            td.textContent = (content === null || content === undefined) ? "-" : content;
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(thead);
+      table.appendChild(tbody);
+    }
+
+    function renderConfusion(s) {
+      var cm = document.getElementById("cm");
+      cm.innerHTML = "";
+      function cell(className, label, value) {
+        var div = make("div", className);
+        div.appendChild(make("span", "value", num(value)));
+        div.appendChild(make("span", "", label));
+        return div;
+      }
+      cm.appendChild(make("div", "head", ""));
+      cm.appendChild(make("div", "head", "Predicted OK"));
+      cm.appendChild(make("div", "head", "Predicted negative"));
+      cm.appendChild(make("div", "head", "Actual OK"));
+      cm.appendChild(cell("good", "true negatives", s.tn));
+      cm.appendChild(cell("bad", "false positives", s.fp));
+      cm.appendChild(make("div", "head", "Actual negative"));
+      cm.appendChild(cell("bad", "false negatives", s.fn));
+      cm.appendChild(cell("good", "true positives", s.tp));
+      document.getElementById("cmNote").textContent =
+        "The model caught " + num(s.tp) + " of " + num(s.tp + s.fn) +
+        " negative reviews in the " + num(s.n_rows) + " most recent orders.";
+    }
+
+    function loadSummary() {
+      return getJson("/api/summary").then(function (s) {
+        threshold = s.threshold;
+        document.getElementById("kpis").innerHTML = "";
+        addKpi("Selected model", pretty(s.model_name), "decision threshold " + s.threshold.toFixed(2));
+        addKpi("Test F1", s.f1_score.toFixed(3),
+               "precision " + pct(s.precision_score) + ", recall " + pct(s.recall_score));
+        addKpi("ROC AUC", s.roc_auc.toFixed(3), "test set, " + num(s.n_rows) + " orders");
+        addKpi("Orders scored", num(s.scored_orders), num(s.flagged_orders) + " flagged as high risk");
+        addKpi("Unreviewed and high risk", num(s.unreviewed_flagged),
+               "of " + num(s.unreviewed_orders) + " orders without a review");
+        renderConfusion(s);
+      });
+    }
+
+    function loadModels() {
+      return getJson("/api/models").then(function (models) {
+        renderTable("modelsTable", [
+          { label: "Model", render: function (m) { return pretty(m.model_name) + (m.is_selected ? "  (selected)" : ""); } },
+          { label: "Threshold", numeric: true, render: function (m) { return m.threshold.toFixed(2); } },
+          { label: "Accuracy", numeric: true, render: function (m) { return pct(m.accuracy); } },
+          { label: "Precision", numeric: true, render: function (m) { return pct(m.precision_score); } },
+          { label: "Recall", numeric: true, render: function (m) { return pct(m.recall_score); } },
+          { label: "F1", numeric: true, render: function (m) { return m.f1_score.toFixed(3); } },
+          { label: "ROC AUC", numeric: true, render: function (m) { return m.roc_auc.toFixed(3); } },
+          { label: "Validation F1", numeric: true, render: function (m) { return m.val_f1.toFixed(3); } },
+          { label: "Train time (s)", numeric: true, render: function (m) { return m.train_seconds.toFixed(1); } }
+        ], models, function (m) { return m.is_selected ? "selected" : ""; });
+      });
+    }
+
+    function loadDelayChart() {
+      return getJson("/api/delay-impact").then(function (rows) {
+        new Chart(document.getElementById("delayChart"), {
+          type: "bar",
+          data: {
+            labels: rows.map(function (r) { return r.bucket; }),
+            datasets: [{
+              label: "Negative review rate (%)",
+              data: rows.map(function (r) { return Number((r.negative_rate * 100).toFixed(1)); }),
+              backgroundColor: rows.map(function (r) { return r.is_late ? "#dc2626" : "#059669"; }),
+              borderRadius: 6
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  afterLabel: function (ctx) { return num(rows[ctx.dataIndex].orders) + " orders"; }
+                }
+              }
+            },
+            scales: {
+              y: { beginAtZero: true, title: { display: true, text: "% negative reviews" } }
+            }
+          }
+        });
+      });
+    }
+
+    function riskBadge(score) {
+      var level = score >= 0.8 ? "high" : (score >= threshold ? "medium" : "low");
+      return make("span", "badge " + level, score.toFixed(3));
+    }
+
+    function loadRiskTable() {
+      var unreviewed = document.getElementById("unreviewedOnly").checked;
+      var limit = document.getElementById("limit").value;
+      var url = "/api/high-risk?limit=" + limit + "&unreviewed_only=" + unreviewed;
+      return getJson(url).then(function (orders) {
+        renderTable("riskTable", [
+          { label: "Order ID", render: function (o) { return make("span", "mono", o.order_id); } },
+          { label: "Risk score", render: function (o) { return riskBadge(o.risk_score); } },
+          { label: "Delay (days)", numeric: true, render: function (o) {
+              return (o.delay_days > 0 ? "+" : "") + o.delay_days.toFixed(1);
+            } },
+          { label: "Main category", key: "main_category" },
+          { label: "Customer", render: function (o) { return o.customer_city + " / " + o.customer_state; } },
+          { label: "Purchased", render: function (o) { return o.purchased_at.slice(0, 10); } },
+          { label: "Has review", render: function (o) { return o.has_review ? "yes" : "no"; } }
+        ], orders);
+      });
+    }
+
+    function showError(err) {
+      document.getElementById("error").textContent = "Could not load data: " + err.message;
+    }
+
+    document.getElementById("unreviewedOnly").addEventListener("change", function () {
+      loadRiskTable().catch(showError);
+    });
+    document.getElementById("limit").addEventListener("change", function () {
+      loadRiskTable().catch(showError);
+    });
+
+    loadSummary()
+      .then(function () { return Promise.all([loadModels(), loadDelayChart(), loadRiskTable()]); })
+      .catch(showError);
+  </script>
+</body>
+</html>
