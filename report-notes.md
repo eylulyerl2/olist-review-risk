@@ -225,3 +225,45 @@
   contact customers whose orders are expected to be more than 3 days late.
 - The 20 highest-risk unreviewed orders were all delivered late (+5.8 to +36.8
   days), most of them to the state of Rio de Janeiro (RJ).
+  
+## Impact of the data structure (sql/06_structures.sql, src/benchmark_structures.py)
+
+- Two experiments, each query run once as a warm-up and then 5 times (median).
+  "Server" = PostgreSQL execution time from EXPLAIN ANALYZE; "total" = query +
+  transfer + conversion into a pandas DataFrame. All 96,470 delivered orders.
+- Experiment 1 - relational vs document: the same 9 model columns computed from
+  the normalized `core` tables (joins + aggregations) and from
+  `ml.order_documents` (one JSONB document per order with embedded customer,
+  items, payments and reviews; reviews stored newest first).
+  | Structure | Server (ms) | Total (ms) |
+  |---|---|---|
+  | Relational (normalized + joins) | 413 | 825 |
+  | Document (JSONB) | 706 | 1,084 |
+  JSONB was ~1.7x slower for this analytical workload: every document's arrays
+  must be unnested (jsonb_array_elements) and values cast from text to numbers,
+  while relational columns are already typed and aggregation is optimized.
+  JSONB advantages: retrieving one complete order without joins, flexible
+  schema. Disadvantages: redundancy (e.g. product_id/seller_id repeated in
+  every item), no type or referential integrity, key order not preserved.
+- Experiment 2 - computed vs precomputed: the full 30-column feature set from
+  the `ml.order_features` view vs its materialized copy `ml.order_features_mat`.
+  | Structure | Server (ms) | Total (ms) |
+  |---|---|---|
+  | View (computed on every query) | 1,708 | 2,734 |
+  | Materialized view (precomputed) | 6 | 1,106 |
+  ~280x faster inside the database, ~2.5x end-to-end: once precomputed, data
+  transfer and DataFrame conversion (~1.1 s) dominate. Cost: REFRESH
+  MATERIALIZED VIEW takes ~1,750 ms and the data is stale until refreshed.
+  Suitable design: refresh after each data load, then train/score from the
+  materialized view.
+- Correctness: both comparisons returned identical data (0 differing rows out
+  of 96,470), so the data structure affects processing time and storage, not
+  model performance, as long as the same features are produced.
+- Storage (incl. indexes): order-related normalized tables 129 MB, JSONB
+  documents 104 MB, precomputed features 30 MB. Not a perfectly fair
+  comparison: the relational size includes 7 secondary indexes and review
+  comment texts, which the documents do not contain.
+- Lesson learned: the first comparison wrongly reported differences because in
+  pandas 3, astype(str) keeps missing values as missing and NaN != NaN; the
+  check now treats "both missing" as equal.
+- Results are stored in `ml.benchmark_results` (latest run only).
