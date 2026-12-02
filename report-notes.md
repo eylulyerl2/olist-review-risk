@@ -267,3 +267,19 @@
   pandas 3, astype(str) keeps missing values as missing and NaN != NaN; the
   check now treats "both missing" as equal.
 - Results are stored in `ml.benchmark_results` (latest run only).
+
+## Diagrams (docs/diagrams)
+
+- `er_core_schema.png`: ER diagram of the normalized `core` schema, exported
+  from DBeaver. Shows the 9 tables, primary keys (bold) and the 7 foreign keys.
+- `zip_locations` is intentionally not connected with a foreign key: some
+  customer and seller zip prefixes have no valid coordinates in the
+  geolocation data (477 orders lack a distance), so an FK would have rejected
+  those customers/sellers. The relation is resolved with LEFT JOINs instead.
+- `er_ml_schema.png`: ER diagram of the `ml` schema: model_metrics -> model_runs
+  and predictions -> model_runs, plus the feature views and the experiment
+  tables. predictions also references core.orders (cross-schema FK, not drawn
+  by DBeaver).
+- `architecture.png` / `architecture.svg`: system architecture (components,
+  data flow, protocols, single-machine deployment). The SVG is the editable
+  source; the PNG is used in the report and on Medium.
