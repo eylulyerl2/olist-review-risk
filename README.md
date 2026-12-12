@@ -162,8 +162,8 @@ Run the following steps with `.\.venv\Scripts\python.exe` (or activate the virtu
 
 ## Links
 
-- Report on Medium: *coming soon*
-- Demo video: *coming soon*
+- Report on Medium: [Predicting Negative Customer Reviews with PostgreSQL and Machine Learning](https://medium.com/@eylulyerl2/predicting-negative-customer-reviews-with-postgresql-and-machine-learning-b48bed002498)
+- Demo video: [YouTube](https://youtu.be/cygG7tREAjg)
 
 ## Data source and license
 
